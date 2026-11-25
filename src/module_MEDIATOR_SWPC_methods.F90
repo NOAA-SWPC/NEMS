@@ -87,6 +87,7 @@ module module_MED_SWPC_methods
 
   public :: &
     ConfigGet,                         &
+    ConfigGetLogical,                  &
     FieldGet,                          &
     FieldGetMinMax,                    &
     FieldPrintMinMax,                  &
@@ -3202,7 +3203,10 @@ contains
         file=__FILE__,  &
         rcToReturn=rc)) return  ! bail out
 
-      call StateStoreField(rh % dstState, dstFieldComp(comp), compNames(comp), rc=localrc)
+      ! -- options (destination field options) select the vertical interpolation onto
+      ! -- the destination's own levels, e.g. log(density) for IPE -> WAM
+      call StateStoreField(rh % dstState, dstFieldComp(comp), compNames(comp), &
+        options=options, rc=localrc)
       if (ESMF_LogFoundError(rcToCheck=localrc, msg=ESMF_LOGERR_PASSTHRU, &
         line=__LINE__,  &
         file=__FILE__,  &
@@ -3400,13 +3404,17 @@ contains
 
   end function StateGetField
 
-  subroutine StateStoreField(state, field, fieldName, component, rc)
+  subroutine StateStoreField(state, field, fieldName, component, options, rc)
 
     ! -- input variables
     type(stateType),   intent(in)  :: state
     type(ESMF_Field),  intent(in)  :: field
     character(len=*),  intent(in)  :: fieldName
     integer, optional, intent(in)  :: component
+    ! -- options: vertical interpolation onto the remote levels (VerticalInterpolate1D);
+    ! -- absent or <= 0: linear with constant extrapolation (previous behaviour),
+    ! -- > 0: in log(value), no extrapolation
+    character(len=*), optional, intent(in) :: options
 
     ! -- output 
     integer, optional, intent(out) :: rc
@@ -3485,8 +3493,7 @@ contains
         call FieldInterpolate(state % localIntField(localComp), dstField, &
           srcLevels=state % localLevels, &
           dstLevels=state % remoteLevels, &
-          rc=localrc)
-!         auxArray=auxArray, options=options, rc=localrc)
+          options=options, rc=localrc)
         if (ESMF_LogFoundError(rcToCheck=localrc, msg=ESMF_LOGERR_PASSTHRU, &
           line=__LINE__,  &
           file=__FILE__,  &
@@ -3497,7 +3504,8 @@ contains
       else if (geomtype == ESMF_GEOMTYPE_GRID) then
 
         ! -- use localLevels only on Mesh to reduce complexity for the time being
-        call FieldInterpolate(field, dstField, dstLevels=state % remoteLevels, rc=localrc)
+        call FieldInterpolate(field, dstField, dstLevels=state % remoteLevels, &
+          options=options, rc=localrc)
         if (ESMF_LogFoundError(rcToCheck=localrc, msg=ESMF_LOGERR_PASSTHRU, &
           line=__LINE__,  &
           file=__FILE__,  &
@@ -6561,6 +6569,47 @@ end subroutine StateFilterField
     end if
 
   end subroutine ConfigGet
+
+  subroutine ConfigGetLogical(gcomp, label, value, rc)
+    ! -- read an optional logical switch (e.g. "ipe_to_wam:") from the component's
+    ! -- configuration file; .false. if the label or the configuration is absent
+    type(ESMF_GridComp)            :: gcomp
+    character(len=*),  intent(in)  :: label
+    logical,           intent(out) :: value
+    integer, optional, intent(out) :: rc
+
+    ! -- local variables
+    logical           :: configIsPresent
+    integer           :: localrc
+    type(ESMF_Config) :: config
+
+    ! -- begin
+    if (present(rc)) rc = ESMF_SUCCESS
+    value = .false.
+
+    call ESMF_GridCompGet(gcomp, configIsPresent=configIsPresent, rc=localrc)
+    if (ESMF_LogFoundError(rcToCheck=localrc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__,  &
+      file=__FILE__,  &
+      rcToReturn=rc)) &
+      return  ! bail out
+    if (.not.configIsPresent) return
+
+    call ESMF_GridCompGet(gcomp, config=config, rc=localrc)
+    if (ESMF_LogFoundError(rcToCheck=localrc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__,  &
+      file=__FILE__,  &
+      rcToReturn=rc)) &
+      return  ! bail out
+
+    call ESMF_ConfigGetAttribute(config, value, label=label, default=.false., rc=localrc)
+    if (ESMF_LogFoundError(rcToCheck=localrc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__,  &
+      file=__FILE__,  &
+      rcToReturn=rc)) &
+      return  ! bail out
+
+  end subroutine ConfigGetLogical
 
   ! -- Config: end definition -----------------------------------------
 

@@ -207,6 +207,7 @@ module module_MED_SWPC
 
     ! -- local variables
     integer                    :: verbosity
+    logical                    :: ipeToWam
     character(len=ESMF_MAXSTR) :: name
 
     ! -- local parameters
@@ -271,6 +272,59 @@ module module_MED_SWPC
       line=__LINE__, &
       file=__FILE__)) &
       return  ! bail out
+
+    ! -- IPE -> WAM feedback (feature/ipe_to_wam): ionospheric number densities from
+    ! -- IPE to WAM, enabled by 'ipe_to_wam: true' in the mediator configuration file
+    ! -- (med.rc). Off by default, so existing configurations are unchanged. Needs
+    ! -- 'IPM -> MED' and 'MED -> ATM' in the run sequence and WAM importing the fields.
+    call ConfigGetLogical(mediator, "ipe_to_wam:", ipeToWam, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, &
+      file=__FILE__)) &
+      return  ! bail out
+
+    if (ipeToWam) then
+
+      call ESMF_LogWrite(trim(name)//": "//rName// &
+        ": IPE -> WAM coupling enabled (O+, H+, electron density)", &
+        ESMF_LOGMSG_INFO, rc=rc)
+
+      call NamespaceAdd("IPM",importState, &
+        (/ &
+          "O_plus_density  ", &
+          "H_plus_density  ", &
+          "electron_density"  &
+        /), &
+        "cannot provide", &
+        rc=rc)
+      if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+        line=__LINE__, &
+        file=__FILE__)) &
+        return  ! bail out
+
+      ! -- fieldOptions > 0: vertical interpolation to WAM's levels in log(density),
+      ! -- no extrapolation: WAM levels below the lowest interpolation level get 1 m-3,
+      ! -- above the highest 0 (see LogInterpolate); WAM treats these as 'no IPE data'
+      call NamespaceAdd("ATM",exportState, &
+        (/ &
+          "O_plus_density  ", &
+          "H_plus_density  ", &
+          "electron_density"  &
+        /), &
+        "cannot provide", &
+        ungriddedVerticalDim=.true., &
+        fieldOptions=(/ &
+          "1.0", &
+          "1.0", &
+          "1.0"  &
+        /), &
+        rc=rc)
+      if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+        line=__LINE__, &
+        file=__FILE__)) &
+        return  ! bail out
+
+    end if
 
     call NamespaceAdvertise(rc)
     if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
@@ -586,7 +640,9 @@ module module_MED_SWPC
           end do
 
         else
-          ! -- perform standard regridding w/ linear vertical interpolation
+          ! -- perform standard regridding; vertical interpolation onto the
+          ! -- destination levels as set by the destination field options
+          ! -- (IPM -> ATM: log(density), see InitializeP1)
           ! -- only process fields with known destination
           do item = 1, size(rh % dstState % fieldNames)
             call ESMF_StateGet(rh % srcState % self, field=srcField, &
@@ -596,6 +652,7 @@ module module_MED_SWPC
               file=__FILE__)) &
               return  ! bail out
             call FieldRegrid(rh, trim(rh % dstState % fieldNames(item)), &
+              options=rh % dstState % fieldOptions(item), &
               diagnostic=diagnostic, rc=rc)
             if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
               line=__LINE__, &
