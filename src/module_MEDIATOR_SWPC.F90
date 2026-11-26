@@ -91,8 +91,72 @@ module module_MED_SWPC
       line=__LINE__, &
       file=__FILE__)) &
       return  ! bail out
-    
+
+    ! replace NUOPC's default import time check (see CheckImport)
+    call ESMF_MethodRemove(mediator, mediator_label_CheckImport, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, &
+      file=__FILE__)) &
+      return  ! bail out
+    call NUOPC_CompSpecialize(mediator, specLabel=mediator_label_CheckImport, &
+      specRoutine=CheckImport, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, &
+      file=__FILE__)) &
+      return  ! bail out
+
   end subroutine SetServices
+
+  !-----------------------------------------------------------------------------
+
+  subroutine CheckImport(mediator, rc)
+    ! Same test as NUOPC's default (all import Fields at the current time), but
+    ! not at the first coupling step: IPE runs at the end of each slow step, so
+    ! before its first run its exports (IPE -> WAM, feature/ipe_to_wam) carry no
+    ! valid time. MediatorAdvance does not regrid at that step either.
+    type(ESMF_GridComp)  :: mediator
+    integer, intent(out) :: rc
+
+    ! -- local variables
+    type(ESMF_Clock)      :: clock
+    type(ESMF_Time)       :: currTime
+    type(ESMF_State)      :: importState
+    integer(ESMF_KIND_I8) :: advanceCount
+    logical               :: atTime
+
+    ! -- begin
+    rc = ESMF_SUCCESS
+
+    call ESMF_GridCompGet(mediator, clock=clock, importState=importState, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, &
+      file=__FILE__)) &
+      return  ! bail out
+
+    call ESMF_ClockGet(clock, currTime=currTime, advanceCount=advanceCount, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, &
+      file=__FILE__)) &
+      return  ! bail out
+
+    if (advanceCount == 0) return
+
+    atTime = NUOPC_IsAtTime(importState, currTime, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, &
+      file=__FILE__)) &
+      return  ! bail out
+
+    if (.not.atTime) then
+      call ESMF_LogSetError(ESMF_RC_ARG_BAD, &
+        msg="NUOPC INCOMPATIBILITY DETECTED: Import Fields not at current time", &
+        line=__LINE__, &
+        file=__FILE__, &
+        rcToReturn=rc)
+      return  ! bail out
+    end if
+
+  end subroutine CheckImport
   
   !-----------------------------------------------------------------------------
 
